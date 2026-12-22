@@ -220,7 +220,7 @@ const AP_Param::GroupInfo SIM::var_info[] = {
     // @Vector3Parameter: 1
     AP_GROUPINFO("IMU_POS",       53, SIM,  imu_pos_offset, 0),
     AP_SUBGROUPEXTENSION("",      54, SIM,  var_ins),
-    AP_GROUPINFO("SONAR_POS",     55, SIM,  rngfnd_pos_offset, 0),
+    // 55 was SONAR_POS
     // @Param: FLOW_POS
     // @DisplayName: Opflow Pos
     // @Description: XYZ position of the optical flow sensor focal point relative to the body frame origin
