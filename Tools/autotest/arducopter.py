@@ -10940,8 +10940,71 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
              self.BaseLoggingRates,
              self.BodyFrameOdom,
              self.GPSViconSwitching,
+             self.ExtNavPosNoiseWithGPS,
         ])
         return ret
+
+    def ExtNavPosNoiseWithGPS(self):
+        '''check VISO_POS_M_NSE is used while a GPS is reporting accuracy'''
+        self.customise_SITL_commandline(["--serial5=sim:vicon:"])
+        self.wait_ready_to_arm()
+        old_pos = self.assert_receive_message('GLOBAL_POSITION_INT')
+
+        # ExtNav for horizontal position and velocity, GPS left enabled
+        self.set_parameters({
+            "EK3_SRC1_POSXY": 6,
+            "EK3_SRC1_VELXY": 6,
+            "VISO_TYPE": 1,
+            "VISO_POS_M_NSE": 5.0,
+            "SERIAL5_PROTOCOL": 2,
+            "SIM_VICON_GLIT_X": 0,
+        })
+        self.reboot_sitl()
+        self.mav.mav.system_time_send(int(time.time() * 1000000), 0)
+        tstart = self.get_sim_time()
+        while True:
+            if self.get_sim_time_cached() - tstart > 60:
+                raise NotAchievedException("Did not get non-zero lat")
+            self.mav.mav.set_gps_global_origin_send(1, old_pos.lat, old_pos.lon, old_pos.alt)
+            if self.assert_receive_message('GLOBAL_POSITION_INT').lat != 0:
+                break
+
+        # the GPS must be reporting a horizontal accuracy for this test to mean anything
+        self.wait_gps_fix_type_gte(3)
+        gps = self.assert_receive_message('GPS_RAW_INT')
+        if gps.h_acc == 0:
+            raise NotAchievedException("GPS not reporting horizontal accuracy")
+        self.progress("GPS h_acc=%.3fm" % (gps.h_acc * 1e-3))
+        self.delay_sim_time(20)
+
+        def max_pos_test_ratio(duration):
+            ret = 0
+            tstart = self.get_sim_time()
+            while self.get_sim_time_cached() - tstart < duration:
+                m = self.assert_receive_message('EKF_STATUS_REPORT')
+                ret = max(ret, m.pos_horiz_variance)
+            return ret
+
+        def local_x():
+            return self.assert_receive_message('LOCAL_POSITION_NED').x
+
+        before = max_pos_test_ratio(10)
+        x0 = local_x()
+        self.progress("Before glitch: max pos test ratio=%.3f x=%.2f" % (before, x0))
+
+        glitch = 5.0
+        self.set_parameter("SIM_VICON_GLIT_X", glitch)
+        after = max_pos_test_ratio(5)
+        x1 = local_x()
+        self.progress("After %.1fm glitch: max pos test ratio=%.3f x=%.2f (moved %.2fm in 5s)" %
+                      (glitch, after, x1, x1 - x0))
+        self.set_parameter("SIM_VICON_GLIT_X", 0)
+
+        # with 5m ExtNav noise a 5m jump is ~1 sigma, so it should be accepted
+        # with a small test ratio. If GPS accuracy (~0.5m) were used it would
+        # be rejected (test ratio > 1).
+        if after > 0.5:
+            raise NotAchievedException("ExtNav position test ratio %.3f too high; VISO_POS_M_NSE not applied" % after)
 
     def tests1e(self):
         '''return list of all tests'''
